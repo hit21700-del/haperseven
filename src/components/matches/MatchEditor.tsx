@@ -52,12 +52,16 @@ export function MatchEditor({
   match,
   members,
   onChange,
+  onNavigate,
 }: {
   match: Match;
   members: Member[];
   onChange: (m: Match) => void;
+  /** 미저장 변경을 안전하게 처리하기 위해 부모가 이동을 가로챈다(없으면 즉시 이동) */
+  onNavigate?: (href: string) => void;
 }) {
   const router = useRouter();
+  const go = (href: string) => (onNavigate ? onNavigate(href) : router.push(href));
   const attOf = (id: string): AttendanceRecord | undefined => match.attendance.find((a) => a.memberId === id);
   const statOf = (id: string): MatchStat | undefined => match.stats.find((s) => s.memberId === id);
   const isScrimmage = match.matchType === "SCRIMMAGE";
@@ -142,7 +146,7 @@ export function MatchEditor({
           action={
             <button
               type="button"
-              onClick={() => router.push(`/formation?match=${match.id}`)}
+              onClick={() => go(`/formation?match=${match.id}`)}
               className="inline-flex min-h-8 items-center rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-fg-2 hover:bg-surface-2"
             >
               {hasLineup ? `라인업 보기/수정 (${lineupCount}명)` : "라인업 작성"}
@@ -237,7 +241,7 @@ export function MatchEditor({
 
         {/* 참석 투표 (cloud 모드): 회원 본인 투표 / 운영자 반영 */}
         <div className="mb-4">
-          <VotesPanel match={match} members={members} onApply={(attendance) => setField({ attendance })} />
+          <VotesPanel match={match} members={members} onChange={onChange} onApply={(attendance) => setField({ attendance })} />
         </div>
 
         {/* 모바일: 이름 칩 토글 (탭할 때마다 미체크→참석→지각→불참→부상 순환) */}

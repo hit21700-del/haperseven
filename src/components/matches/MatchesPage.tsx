@@ -1,7 +1,9 @@
 "use client";
-import React, { useState } from "react";
-import { Download, Plus, Swords, Users, Trophy, MapPin, CalendarDays } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Download, Plus, Swords, Users, Trophy, MapPin, CalendarDays, Save, Undo2 } from "lucide-react";
 import { useAppStore } from "@/lib/store/AppStore";
+import { useToast } from "@/components/ui/Toast";
 import { Card, SectionTitle } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -32,6 +34,8 @@ const KIND_OPTIONS: { value: MatchType; label: string; icon: React.ReactNode }[]
 
 export function MatchesPage() {
   const { matches, members, upsertMatch, removeMatch } = useAppStore();
+  const router = useRouter();
+  const toast = useToast();
   const [selectedId, setSelectedId] = useState<string | null>(matches[0]?.id ?? null);
   const [createOpen, setCreateOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Match | null>(null);
@@ -39,6 +43,67 @@ export function MatchesPage() {
 
   const selected = matches.find((m) => m.id === selectedId) ?? null;
   const activeCount = members.filter((m) => m.isActive).length;
+
+  // ── 편집 버퍼(저장 전 보관) + 미저장 변경 추적 ──────────────────────────
+  const [editDraft, setEditDraft] = useState<Match | null>(selected);
+  const [pending, setPending] = useState<{ run: () => void } | null>(null);
+  const loadedId = useRef<string | null>(null);
+
+  // 선택 경기가 바뀌거나(또는 비동기 로드로) 저장본이 새로 생기면 버퍼를 새로 로드
+  useEffect(() => {
+    if (selected && selected.id !== loadedId.current) {
+      setEditDraft(selected);
+      loadedId.current = selected.id;
+    } else if (!selected) {
+      setEditDraft(null);
+      loadedId.current = null;
+    }
+  });
+
+  const dirty = !!(editDraft && selected && JSON.stringify(editDraft) !== JSON.stringify(selected));
+
+  // 창 닫기/새로고침 시 브라우저 경고(미저장 보호)
+  useEffect(() => {
+    if (!dirty) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [dirty]);
+
+  // 앱 내부 링크(사이드바 등)로 이 페이지를 벗어나려 할 때도 확인창을 띄운다
+  useEffect(() => {
+    if (!dirty) return;
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+      const a = (e.target as HTMLElement | null)?.closest?.("a");
+      const href = a?.getAttribute("href");
+      if (!a || !href || a.target === "_blank") return;
+      // 현재 경기 페이지를 벗어나는 내부 이동만 가로챔
+      if (href.startsWith("/") && !href.startsWith("/matches")) {
+        e.preventDefault();
+        e.stopPropagation();
+        setPending({ run: () => router.push(href) });
+      }
+    };
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, [dirty, router]);
+
+  const saveDraft = () => {
+    if (!editDraft) return;
+    upsertMatch(editDraft);
+    toast("변경 내용을 저장했습니다.");
+  };
+  const revertDraft = () => setEditDraft(selected);
+
+  /** 미저장 변경이 있으면 이동을 보류하고 확인창을 띄운다 */
+  const guard = (action: () => void) => {
+    if (dirty) setPending({ run: action });
+    else action();
+  };
 
   const handleCreate = () => {
     const scrimmage = draft.kind === "SCRIMMAGE";
@@ -83,7 +148,7 @@ export function MatchesPage() {
               <Download size={16} aria-hidden="true" />
               스탯 엑셀 내보내기
             </Button>
-            <Button onClick={() => setCreateOpen(true)}>
+            <Button onClick={() => guard(() => setCreateOpen(true))}>
               <Plus size={16} aria-hidden="true" />
               경기 등록
             </Button>
@@ -104,7 +169,7 @@ export function MatchesPage() {
               title="아직 등록된 경기가 없습니다"
               description="경기를 등록하면 출석·라인업·결과를 관리할 수 있습니다."
               action={
-                <Button onClick={() => setCreateOpen(true)}>
+                <Button onClick={() => guard(() => setCreateOpen(true))}>
                   <Plus size={16} aria-hidden="true" />
                   경기 등록
                 </Button>
@@ -125,7 +190,7 @@ export function MatchesPage() {
                   <li key={m.id} className="relative">
                     <button
                       type="button"
-                      onClick={() => setSelectedId(m.id)}
+                      onClick={() => guard(() => setSelectedId(m.id))}
                       aria-current={active ? "true" : undefined}
                       className={`w-full rounded-xl border px-3.5 py-3 pr-14 text-left transition ${
                         active ? "border-brand bg-brand-50" : "border-line hover:bg-surface-2"
@@ -185,7 +250,7 @@ export function MatchesPage() {
           {matches.length > 0 && (
             <button
               type="button"
-              onClick={() => setCreateOpen(true)}
+              onClick={() => guard(() => setCreateOpen(true))}
               className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-line py-2.5 text-sm font-medium text-fg-muted hover:border-brand hover:text-brand"
             >
               <Plus size={16} aria-hidden="true" />
@@ -196,8 +261,35 @@ export function MatchesPage() {
 
         {/* 선택된 경기 편집 */}
         <div className="lg:col-span-2">
-          {selected ? (
-            <MatchEditor match={selected} members={members} onChange={upsertMatch} />
+          {editDraft ? (
+            <>
+              <MatchEditor
+                match={editDraft}
+                members={members}
+                onChange={setEditDraft}
+                onNavigate={(href) => guard(() => router.push(href))}
+              />
+              {/* 저장 바 — 변경 저장 여부를 항상 확인/실행 */}
+              <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface/95 px-4 py-3 shadow-lg backdrop-blur">
+                <span className="flex items-center gap-1.5 text-sm">
+                  {dirty ? (
+                    <span className="font-semibold text-amber-600 dark:text-amber-400">● 저장되지 않은 변경사항이 있습니다</span>
+                  ) : (
+                    <span className="text-fg-muted">✓ 모든 변경사항이 저장되었습니다</span>
+                  )}
+                </span>
+                <div className="flex gap-2">
+                  <Button variant="secondary" disabled={!dirty} onClick={revertDraft}>
+                    <Undo2 size={16} aria-hidden="true" />
+                    되돌리기
+                  </Button>
+                  <Button disabled={!dirty} onClick={saveDraft}>
+                    <Save size={16} aria-hidden="true" />
+                    저장
+                  </Button>
+                </div>
+              </div>
+            </>
           ) : (
             <Card>
               <p className="text-sm text-fg-muted">경기를 선택하거나 등록하세요.</p>
@@ -205,6 +297,43 @@ export function MatchesPage() {
           )}
         </div>
       </div>
+
+      {/* 미저장 변경 — 이동 전 확인 */}
+      <Modal
+        open={pending !== null}
+        onClose={() => setPending(null)}
+        title="저장되지 않은 변경사항"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setPending(null)}>
+              취소
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                const run = pending?.run;
+                setEditDraft(selected); // 변경 버림
+                setPending(null);
+                run?.();
+              }}
+            >
+              저장 안 함
+            </Button>
+            <Button
+              onClick={() => {
+                const run = pending?.run;
+                saveDraft();
+                setPending(null);
+                run?.();
+              }}
+            >
+              저장
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-fg-2">변경 내용이 저장되지 않았습니다. 저장할까요?</p>
+      </Modal>
 
       <Modal
         open={createOpen}

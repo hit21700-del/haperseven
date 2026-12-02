@@ -21,11 +21,14 @@ export function VotesPanel({
   match,
   members,
   onApply,
+  onChange,
   compact = false,
 }: {
   match: Match;
   members: Member[];
   onApply?: (attendance: Match["attendance"]) => void;
+  /** 편집 버퍼(부모)도 함께 갱신 — 투표 토큰 생성이 미저장 상태로 보이지 않게 */
+  onChange?: (m: Match) => void;
   compact?: boolean;
 }) {
   const { mode, canWrite, team } = useAuth();
@@ -61,7 +64,8 @@ export function VotesPanel({
     if (!target.voteToken) {
       if (!canWrite) return toast("운영자가 투표 링크를 만든 뒤 공유할 수 있습니다.", "error");
       target = { ...match, voteToken: newVoteToken() };
-      upsertMatch(target);
+      upsertMatch(target); // 링크를 바로 쓸 수 있게 즉시 저장
+      onChange?.(target); // 편집 버퍼도 동기화(미저장 표시 방지)
     }
     const u = voteUrl(target)!;
     const r = await shareVoteLink(target, u, team?.name ?? "하퍼세븐");
